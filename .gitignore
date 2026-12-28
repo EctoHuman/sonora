@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-ssr/
+src-tauri/target/
+coverage/
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.env
+.env.*
