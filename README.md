@@ -16,8 +16,12 @@ An **Apple Music–inspired offline music player** built from scratch with **Tau
 
 - **Apple Music–inspired dark glass UI** — frosted sidebar, dynamic mesh-gradient backdrop keyed to the active album palette, full-bleed Now Playing layout, mini-player scrubber, and library search
 - **Same-folder moving album art** — automatically detects looping video covers (`cover.mp4`, `motion.mp4`, `folder.mp4`, `artwork.mp4`, `cover.webm`, `cover.mov`, or `<album-name>.mp4`) and animated images (`cover.webp`, `cover.gif`), with smooth crossfade over the static poster fallback, play/pause sync, and `prefers-reduced-motion` support
-- **Unified synced lyrics engine** — normalizes `TTML` (word-by-word syllables + `ttm:agent` duets), `Enhanced LRC` (`<mm:ss.xx>`), standard `LRC` (`[offset:]` + multi-timestamp lines), `WebVTT`, `SRT`, and plain text into one scrolling renderer with click-to-seek
-- **Broad local format support & badges** — `MP3`, `FLAC`, `ALAC`, `WAV`, `AIFF`, `M4A/AAC`, `OGG`, `Opus`, `EC3/EAC3` with automatic `Lossless`, `Hi-Res Lossless`, and `Dolby Atmos` badges
+- **Unified synced lyrics engine (embedded + sidecar):**
+  - **Embedded directly inside music files** via `music-metadata`: `ID3v2` (`USLT`, `SYLT`, `TXXX:LYRICS/TTML/SYNCEDLYRICS`), `FLAC`/`OGG`/`Opus` Vorbis comments (`LYRICS`, `SYNCEDLYRICS`, `UNSYNCEDLYRICS`, `TTML`), `M4A`/`MP4`/`ALAC` (`©lyr` and freeform `com.apple.iTunes:*` atoms), and `APEv2`
+  - **External sidecar files:** `.ttml`, `.elrc`, `.lys` (Lyricify Syllable), `.lrc`, `.vtt`, `.srt`, `.txt`
+  - Automatically compares **embedded vs sidecar** and picks the highest-fidelity sync format (`TTML` > `ELRC`/`LYS` > `LRC`/`SYLT` > `VTT` > `SRT` > plain), showing an `EMBEDDED` / `SIDECAR` badge
+  - Karaoke-style progressive **syllable wipe gradient**, distance-based depth-of-field blur, duet `ttm:agent` alignment, background vocals (`x-bg`), phonetics (`x-roman`), and dual-language LRC merging
+- **Broad local format support & real metadata badges** — reads real embedded title, artist, album, duration, sample rate, bit depth, and cover art fallback across `MP3`, `FLAC`, `ALAC`, `WAV`, `AIFF`, `M4A/AAC`, `OGG`, `Opus`, `EC3/EAC3` with `Lossless`, `Hi-Res Lossless`, and `Dolby Atmos` badges
   - *Note on Dolby Atmos:* true spatial object decoding requires OS-level spatial pass-through (e.g., Dolby Access / Windows Sonic / Spatializer); the player surfaces spatial badges cleanly and plays stereo downmixes elsewhere
 - **Phase 1 (Desktop / Web Preview):** Tauri v2 + React + TypeScript + Vitest + GitHub Pages
 - **Phase 2 (Planned Mobile):** Native Kotlin + Jetpack Compose + Media3 (ExoPlayer) sharing the exact same design tokens and lyric/artwork conventions
@@ -95,6 +99,12 @@ sonora/
 ├── tests/                      # Vitest suite for lyrics, artwork & audio formats
 └── .github/workflows/          # CI verification + GitHub Pages deploy
 ```
+
+---
+
+## Credits & Inspiration
+
+- Karaoke lyrics format coverage, dual-language merging, accompaniment/background vocals, and visual rendering concepts inspired by [6xingyv/accompanist-lyrics-core](https://github.com/6xingyv/accompanist-lyrics-core) and [6xingyv/accompanist-lyrics-ui](https://github.com/6xingyv/accompanist-lyrics-ui) (Apache-2.0) — also prime candidates for Sonora's Phase 2 Kotlin/Jetpack Compose Android port.
 
 ---
 

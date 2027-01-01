@@ -1,6 +1,7 @@
 import { discoverAlbumArtwork } from './artwork/discoverArtwork.ts';
 import { classifyAudioFormat, isSupportedAudioFile } from './audio/formatInfo.ts';
-import { parseLyrics, pickBestLyricFile } from './lyrics/index.ts';
+import { extractEmbeddedMetadataFromBlob } from './lyrics/embeddedLyrics.ts';
+import { parseLyrics, pickBestLyricFile, pickHigherFidelityLyrics } from './lyrics/index.ts';
 import type { SonoraTrack } from './demoLibrary.ts';
 
 const PALETTES: readonly (readonly [string, string, string])[] = [
@@ -32,7 +33,9 @@ function cleanTrackTitle(filename: string): string {
 /**
  * Groups dropped/selected files by album folder, discovers same-folder moving
  * video album art (`cover.mp4`, `.webm`, `.gif`, etc.), static poster covers,
- * and highest-priority sidecar lyrics (`.ttml` -> `.elrc` -> `.lrc` -> `.vtt` -> `.srt`).
+ * extracts embedded tags/covers/lyrics directly from each audio file (ID3v2
+ * USLT/SYLT/TXXX, FLAC/OGG Vorbis, MP4 ©lyr/freeform, APEv2), and picks the
+ * highest-fidelity lyrics between embedded and sidecar files.
  */
 export async function importLocalFiles(fileList: FileList | File[]): Promise<SonoraTrack[]> {
   const files = Array.from(fileList);
@@ -50,47 +53,61 @@ export async function importLocalFiles(fileList: FileList | File[]): Promise<Son
 
   for (const [folder, folderFiles] of byFolder.entries()) {
     const names = folderFiles.map((f) => f.name);
-    const albumName = folder.split(/[/\\]/).pop() || 'Local Album';
+    const folderAlbumName = folder.split(/[/\\]/).pop() || 'Local Album';
     const palette = PALETTES[folderIndex % PALETTES.length];
     folderIndex++;
 
-    const artwork = discoverAlbumArtwork(names, albumName);
+    const artwork = discoverAlbumArtwork(names, folderAlbumName);
     const findFile = (name?: string) => (name ? folderFiles.find((f) => f.name === name) : undefined);
 
     const motionFile = findFile(artwork.motionPath);
     const posterFile = findFile(artwork.posterPath);
     const motionArtUrl = motionFile ? URL.createObjectURL(motionFile) : undefined;
-    const posterUrl = posterFile ? URL.createObjectURL(posterFile) : undefined;
+    const folderPosterUrl = posterFile ? URL.createObjectURL(posterFile) : undefined;
 
     const audioFiles = folderFiles
       .filter((f) => isSupportedAudioFile(f.name))
       .sort((a, b) => a.name.localeCompare(b.name));
 
-    const lyricFiles = folderFiles.filter((f) => /\.(ttml|xml|elrc|lrc|vtt|srt|txt)$/i.test(f.name));
+    const lyricFiles = folderFiles.filter((f) => /\.(ttml|xml|elrc|lys|lrc|vtt|srt|txt)$/i.test(f.name));
 
     for (const audio of audioFiles) {
+      const embedded = await extractEmbeddedMetadataFromBlob(audio);
+
       const base = stripExt(audio.name).toLowerCase();
       const matchingLyrics = lyricFiles.filter((lf) => stripExt(lf.name).toLowerCase() === base);
       const chosenLyricName =
         pickBestLyricFile(matchingLyrics.map((lf) => lf.name)) ??
         (audioFiles.length === 1 ? pickBestLyricFile(lyricFiles.map((lf) => lf.name)) : undefined);
       const chosenLyricFile = findFile(chosenLyricName);
-      const lyrics = chosenLyricFile
-        ? parseLyrics(await chosenLyricFile.text(), chosenLyricFile.name)
+      const sidecarLyrics = chosenLyricFile
+        ? {
+            ...parseLyrics(await chosenLyricFile.text(), chosenLyricFile.name),
+            source: 'sidecar' as const,
+            sourceTag: chosenLyricFile.name,
+          }
         : null;
+
+      // Pick whichever lyric source has higher sync fidelity (e.g. TTML > ELRC/LYS > LRC/SYLT > VTT > SRT > plain).
+      const lyrics = pickHigherFidelityLyrics(embedded.lyrics, sidecarLyrics);
+
+      const embeddedCoverUrl =
+        !folderPosterUrl && embedded.cover
+          ? URL.createObjectURL(new Blob([new Uint8Array(embedded.cover.data)], { type: embedded.cover.mimeType }))
+          : undefined;
 
       tracks.push({
         id: `local-${Date.now()}-${tracks.length}`,
-        title: cleanTrackTitle(audio.name),
-        artist: 'Local Library',
-        album: albumName,
-        durationSec: 0,
+        title: embedded.title || cleanTrackTitle(audio.name),
+        artist: embedded.artist || 'Local Library',
+        album: embedded.album || folderAlbumName,
+        durationSec: embedded.durationSec || 0,
         audioUrl: URL.createObjectURL(audio),
         palette,
-        format: classifyAudioFormat(audio.name),
+        format: classifyAudioFormat(audio.name, embedded.sampleRateHz, embedded.bitDepth),
         motionArtUrl,
         motionArtKind: artwork.motionKind,
-        posterUrl,
+        posterUrl: folderPosterUrl ?? embeddedCoverUrl,
         lyrics,
       });
     }

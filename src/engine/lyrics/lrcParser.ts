@@ -15,11 +15,12 @@ function toMs(min: string, sec: string, frac?: string): number {
 const LINE_TIME_RE = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g;
 const WORD_TIME_RE = /<(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)/g;
 const META_RE = /^\[(ti|ar|al|offset):([^\]]*)\]$/i;
+const VOICE_PREFIX_RE = /^(v\d+|bg):\s*/i;
 
 /**
- * Parses both standard line-synced LRC and Enhanced LRC (ELRC) containing
- * `<mm:ss.xx>` word/syllable timestamps. Supports multi-timestamp chorus lines
- * and `[offset:+/-ms]` adjustments.
+ * Parses standard LRC, dual-language same-timestamp LRC, and Enhanced LRC (ELRC)
+ * containing `<mm:ss.xx>` word/syllable timestamps, voice tags (`v1:`/`v2:`),
+ * background tags (`bg:`), multi-timestamp chorus lines, and `[offset:+/-ms]`.
  */
 export function parseLrc(content: string): ParsedLyrics {
   const rawLines = content.split(/\r?\n/);
@@ -61,7 +62,20 @@ export function parseLrc(content: string): ParsedLyrics {
     }
     if (timestamps.length === 0) continue;
 
-    const body = trimmed.slice(lastEnd).trim();
+    let body = trimmed.slice(lastEnd).trim();
+    let agent: string | undefined;
+    let isBackground = false;
+    const voiceMatch = body.match(VOICE_PREFIX_RE);
+    if (voiceMatch) {
+      const tag = voiceMatch[1].toLowerCase();
+      if (tag === 'bg') {
+        isBackground = true;
+      } else {
+        agent = tag;
+      }
+      body = body.slice(voiceMatch[0].length).trim();
+    }
+
     WORD_TIME_RE.lastIndex = 0;
     const wordMatches: { startMs: number; text: string }[] = [];
     let wMatch: RegExpExecArray | null;
@@ -92,10 +106,11 @@ export function parseLrc(content: string): ParsedLyrics {
       if (wordMatches.length > 0) {
         const baseOffset = ts - wordMatches[0].startMs;
         syllables = wordMatches.map((w, idx) => {
-          const sStart = Math.max(0, w.startMs + (idx === 0 ? 0 : 0) + offsetMs + (baseOffset > 5000 ? baseOffset : 0));
+          const shift = baseOffset > 5000 ? baseOffset : 0;
+          const sStart = Math.max(0, w.startMs + offsetMs + shift);
           const nextStart =
             idx + 1 < wordMatches.length
-              ? Math.max(sStart + 50, wordMatches[idx + 1].startMs + offsetMs + (baseOffset > 5000 ? baseOffset : 0))
+              ? Math.max(sStart + 50, wordMatches[idx + 1].startMs + offsetMs + shift)
               : sStart + 500;
           return {
             text: w.text,
@@ -109,22 +124,41 @@ export function parseLrc(content: string): ParsedLyrics {
         startMs: shiftedStart,
         endMs: shiftedStart + 4000,
         text: cleanText,
+        agent,
+        isBackground: isBackground || undefined,
         syllables,
       });
     }
   }
 
-  lines.sort((a, b) => a.startMs - b.startMs);
+  // Merge dual-language lines sharing the exact same start timestamp (original + translation).
+  const sorted = [...lines].sort((a, b) => a.startMs - b.startMs);
+  const merged: LyricLine[] = [];
+  for (const line of sorted) {
+    const prev = merged[merged.length - 1];
+    if (
+      prev &&
+      prev.startMs === line.startMs &&
+      !prev.translation &&
+      !line.syllables &&
+      !line.isBackground &&
+      !line.agent
+    ) {
+      prev.translation = line.text;
+    } else {
+      merged.push(line);
+    }
+  }
 
   // Fill line end times cleanly from the next line's start time.
-  for (let i = 0; i < lines.length; i++) {
-    const next = lines[i + 1];
-    if (next && next.startMs > lines[i].startMs) {
-      lines[i].endMs = next.startMs;
+  for (let i = 0; i < merged.length; i++) {
+    const next = merged[i + 1];
+    if (next && next.startMs > merged[i].startMs) {
+      merged[i].endMs = next.startMs;
     }
-    const lastSyl = lines[i].syllables?.[lines[i].syllables!.length - 1];
-    if (lastSyl && lastSyl.endMs < lines[i].endMs) {
-      lastSyl.endMs = Math.min(lines[i].endMs, lastSyl.startMs + 2500);
+    const lastSyl = merged[i].syllables?.[merged[i].syllables!.length - 1];
+    if (lastSyl && lastSyl.endMs < merged[i].endMs) {
+      lastSyl.endMs = Math.min(merged[i].endMs, lastSyl.startMs + 2500);
     }
   }
 
@@ -134,6 +168,6 @@ export function parseLrc(content: string): ParsedLyrics {
     title,
     artist,
     album,
-    lines,
+    lines: merged,
   };
 }

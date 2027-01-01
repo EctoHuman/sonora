@@ -80,7 +80,7 @@ export const DEMO_TRACKS: SonoraTrack[] = [
       isLossless: true,
       isSpatial: false,
     },
-    lyrics: parseLyrics(DEMO_TTML, 'midnight-glass.ttml'),
+    lyrics: { ...parseLyrics(DEMO_TTML, 'midnight-glass.ttml'), source: 'demo', sourceTag: 'TTML Demo' },
   },
   {
     id: 'demo-2',
@@ -97,6 +97,6 @@ export const DEMO_TRACKS: SonoraTrack[] = [
       isLossless: false,
       isSpatial: true,
     },
-    lyrics: parseLyrics(DEMO_LRC, 'neon-orbit.lrc'),
+    lyrics: { ...parseLyrics(DEMO_LRC, 'neon-orbit.lrc'), source: 'demo', sourceTag: 'LRC Demo' },
   },
 ];

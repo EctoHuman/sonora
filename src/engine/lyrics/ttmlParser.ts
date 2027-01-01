@@ -56,7 +56,8 @@ function getAttr(attrs: string, name: string): string | undefined {
 
 /**
  * Pure TypeScript TTML parser supporting Apple Music–style word/syllable `<span>`
- * timing and `ttm:agent` duet alignment without requiring browser DOM APIs.
+ * timing, `ttm:agent` duets, `ttm:role="x-bg"` accompaniment vocals,
+ * `ttm:role="x-translation"` translations, and `ttm:role="x-roman"` phonetics.
  */
 export function parseTtml(content: string): ParsedLyrics {
   const lines: LyricLine[] = [];
@@ -72,6 +73,7 @@ export function parseTtml(content: string): ParsedLyrics {
     const endAttr = getAttr(attrs, 'end');
     const durAttr = getAttr(attrs, 'dur');
     const agent = getAttr(attrs, 'ttm:agent') ?? getAttr(attrs, 'agent');
+    const pRole = getAttr(attrs, 'ttm:role');
 
     const startMs = beginAttr ? parseTtmlTime(beginAttr) : 0;
     const endMs = endAttr
@@ -81,18 +83,35 @@ export function parseTtml(content: string): ParsedLyrics {
         : startMs + 3000;
 
     const syllables: LyricSyllable[] = [];
+    let translation: string | undefined;
+    let phonetic: string | undefined;
+    let background: string | undefined;
+
     spanRegex.lastIndex = 0;
     let sMatch: RegExpExecArray | null;
     while ((sMatch = spanRegex.exec(inner)) !== null) {
       const sAttrs = sMatch[1] ?? '';
       const role = getAttr(sAttrs, 'ttm:role');
-      if (role === 'x-translation') continue;
+      const sText = decodeXmlEntities((sMatch[2] ?? '').replace(/<[^>]+>/g, ''))
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!sText) continue;
+
+      if (role === 'x-translation') {
+        translation = translation ? `${translation} ${sText}` : sText;
+        continue;
+      }
+      if (role === 'x-roman' || role === 'x-transliteration') {
+        phonetic = phonetic ? `${phonetic} ${sText}` : sText;
+        continue;
+      }
+      if (role === 'x-bg') {
+        background = background ? `${background} ${sText}` : sText;
+        continue;
+      }
 
       const sBegin = getAttr(sAttrs, 'begin');
       const sEnd = getAttr(sAttrs, 'end');
-      const sText = decodeXmlEntities((sMatch[2] ?? '').replace(/<[^>]+>/g, ''));
-      if (!sText.trim()) continue;
-
       const sylStart = sBegin ? parseTtmlTime(sBegin) : startMs;
       const sylEnd = sEnd ? parseTtmlTime(sEnd) : endMs;
       syllables.push({
@@ -102,17 +121,15 @@ export function parseTtml(content: string): ParsedLyrics {
       });
     }
 
-    const plainText = decodeXmlEntities(inner.replace(/<[^>]+>/g, ' '))
-      .replace(/\s+/g, ' ')
-      .trim();
+    // Strip metadata/background spans when computing primary line text.
+    const primaryInner = inner
+      .replace(/<span\b[^>]*ttm:role\s*=\s*["'](?:x-translation|x-roman|x-transliteration|x-bg)["'][^>]*>[\s\S]*?<\/span>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ');
+    const plainText = decodeXmlEntities(primaryInner).replace(/\s+/g, ' ').trim();
 
     if (!plainText && syllables.length === 0) continue;
 
     const text = plainText || syllables.map((s) => s.text).join(' ').replace(/\s+/g, ' ').trim();
-    const translationMatch = inner.match(/<span\b[^>]*ttm:role\s*=\s*["']x-translation["'][^>]*>([\s\S]*?)<\/span>/i);
-    const translation = translationMatch
-      ? decodeXmlEntities(translationMatch[1].replace(/<[^>]+>/g, '')).trim()
-      : undefined;
 
     lines.push({
       startMs,
@@ -120,6 +137,9 @@ export function parseTtml(content: string): ParsedLyrics {
       text,
       agent,
       translation,
+      phonetic,
+      background,
+      isBackground: pRole === 'x-bg',
       syllables: syllables.length > 0 ? syllables : undefined,
     });
   }
